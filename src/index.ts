@@ -1,13 +1,15 @@
-import { execSync } from "node:child_process";
-import { existsSync, rmSync } from "fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, rmSync } from "fs";
 import * as path from "node:path";
 
-type Settings = {
+export type DumpHookSettings = {
   dumpsLocation?: string;
   excludeTables?: string[];
   schemas?: string[];
   recreate?: boolean;
   database: string;
+  beforeRestore?: () => Promise<void>;
+  afterRestore?: () => Promise<void>;
 };
 
 export class DumpHook {
@@ -17,11 +19,13 @@ export class DumpHook {
     dumpsLocation: "tmp/dump_hook",
     schemas: ["public"],
     excludeTables: [],
-    recreate: false
+    recreate: false,
+    beforeRestore: async () => {},
+    afterRestore: async () => {}
   };
-  private readonly settings: Required<Settings>;
+  private readonly settings: Required<DumpHookSettings>;
 
-  constructor(settings: Settings) {
+  constructor(settings: DumpHookSettings) {
     if (settings.recreate === undefined) {
       settings.recreate = process.env.DUMP_HOOK === "recreate";
     }
@@ -38,7 +42,9 @@ export class DumpHook {
     }
 
     if (existsSync(filePath)) {
+      await this.settings.beforeRestore();
       await this.restore(filePath);
+      await this.settings.afterRestore();
     } else {
       await callback();
       await this.dump(filePath);
@@ -46,7 +52,7 @@ export class DumpHook {
   }
 
   private async createCacheDir() {
-    execSync(`mkdir -p ${this.settings.dumpsLocation}`);
+    mkdirSync(this.settings.dumpsLocation, { recursive: true });
   }
 
   private async dump(filePath: string) {
@@ -66,11 +72,13 @@ export class DumpHook {
     for (const schema of this.settings.schemas) {
       args.push("-n", schema);
     }
-    execSync(`pg_dump ${args.join(" ")}`);
+    execFileSync("pg_dump", args, { stdio: "inherit" });
   }
 
   private async restore(filePath: string) {
-    execSync(`pg_restore -d ${this.settings.database} ${filePath}`);
+    execFileSync("pg_restore", ["-d", this.settings.database, filePath], {
+      stdio: "inherit"
+    });
   }
 
   private toRecreate(filePath: string) {

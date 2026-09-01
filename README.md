@@ -87,7 +87,9 @@ const dumpHook = new DumpHook({
   excludeTables: ["_prisma_migrations"]
 });
 
-export const test = base.extend<{ withDump: (name: string, setup: () => Promise<void>) => Promise<void> }>({
+export const test = base.extend<{
+  withDump: (name: string, setup: () => Promise<void>) => Promise<void>;
+}>({
   withDump: async ({}, use) => {
     await use(async (name: string, setup: () => Promise<void>) => {
       await dumpHook.execute(name, setup);
@@ -124,31 +126,53 @@ test.describe("Dashboard", () => {
 ```typescript
 const dumpHook = new DumpHook({
   // Required: database connection string or name
-  database: "my_database",
-  
+  database: process.env.DATABASE_URL!,
+
   // Optional: where to store dump files (default: "tmp/dump_hook")
   dumpsLocation: "tmp/dump_hook",
-  
+
   // Optional: tables to exclude from dumps (default: [])
   excludeTables: ["_prisma_migrations", "schema_migrations"],
-  
+
   // Optional: schemas to include (default: ["public"])
   schemas: ["public"],
-  
+
   // Optional: force recreate dumps in current session (default: false)
-  recreate: false
+  recreate: false,
+
+  // Optional: clean application tables before pg_restore
+  beforeRestore: async () => {
+    await truncateApplicationTables();
+  },
+
+  // Optional: refresh data that must not age in a cached dump
+  afterRestore: async () => {
+    await refreshTestSessions();
+  }
 });
 ```
 
 ### Options
 
-| Option | Type | Default | Description |
-|--------|------|---------|-------------|
-| `database` | `string` | *required* | Database name or connection URL |
-| `dumpsLocation` | `string` | `"tmp/dump_hook"` | Directory for dump files |
-| `excludeTables` | `string[]` | `[]` | Tables to exclude from dumps |
-| `schemas` | `string[]` | `["public"]` | Schemas to include in dumps |
-| `recreate` | `boolean` | `false` | Force recreate all dumps |
+| Option          | Type                  | Default           | Description                          |
+| --------------- | --------------------- | ----------------- | ------------------------------------ |
+| `database`      | `string`              | _required_        | Database name or connection URL      |
+| `dumpsLocation` | `string`              | `"tmp/dump_hook"` | Directory for dump files             |
+| `excludeTables` | `string[]`            | `[]`              | Tables to exclude from dumps         |
+| `schemas`       | `string[]`            | `["public"]`      | Schemas to include in dumps          |
+| `recreate`      | `boolean`             | `false`           | Force recreate all dumps             |
+| `beforeRestore` | `() => Promise<void>` | no-op             | Runs immediately before `pg_restore` |
+| `afterRestore`  | `() => Promise<void>` | no-op             | Runs immediately after `pg_restore`  |
+
+### Restore Hooks
+
+`pg_dump --data-only` does not remove existing rows. Use `beforeRestore` to
+truncate the tables that belong to the fixture, then use `afterRestore` for
+values that should be fresh on every run, such as test-session expiry times.
+
+Connection URLs are passed as an argument to PostgreSQL client commands, not
+through a shell. URLs and database names containing shell-special characters are
+supported.
 
 ## Recreating Dumps
 
@@ -177,7 +201,9 @@ rm -rf tmp/dump_hook
 
 ## Important Notes
 
-⚠️ **Clean database required**: This library works best with a clean database. Existing data may cause conflicts during restore.
+⚠️ **Cleanup before restore**: Data-only dumps do not remove existing rows. Use
+`beforeRestore` to clean the tables included in the fixture; excluded tables are
+left untouched.
 
 ⚠️ **No transactions**: Don't use database transactions that wrap your test setup, as `dump_hook` won't be able to capture the data.
 
@@ -206,4 +232,3 @@ MIT © [Alexander Ryazantsev](https://github.com/alvir)
 ## See Also
 
 - [dump_hook](https://github.com/alvir/dump_hook) - Ruby version of this library
-

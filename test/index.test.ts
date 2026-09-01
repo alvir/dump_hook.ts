@@ -267,5 +267,33 @@ describe("execute", () => {
         });
       });
     });
+
+    describe("restore hooks", () => {
+      it("runs cleanup before restore and post-processing afterwards", async () => {
+        const calls: string[] = [];
+        const hook = new DumpHook({
+          database,
+          beforeRestore: async () => {
+            calls.push("before");
+            await sql`delete from t`;
+          },
+          afterRestore: async () => {
+            calls.push("after");
+          }
+        });
+
+        await hook.execute("with_hooks", async () => {
+          await sql`insert into t values('cached', 'row')`;
+        });
+        await sql`insert into t values('stale', 'row')`;
+
+        await hook.execute("with_hooks", async () => {
+          throw new Error("callback must not run when a dump exists");
+        });
+
+        expect(calls).toEqual(["before", "after"]);
+        expect(await sql`select * from t`).toEqual([{ a: "cached", b: "row" }]);
+      });
+    });
   });
 });
